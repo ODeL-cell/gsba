@@ -1,0 +1,6 @@
+{
+  "name": "Google Sheets Business Analytics",
+  "description": "Automated Google Sheets Business Analytics and Reporting System with KPIs, visual dashboards, compliance metrics, and automated AI executive summaries and recommendations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
