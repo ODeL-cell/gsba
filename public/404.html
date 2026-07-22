@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sheets Business Analytics</title>
+    <script>
+      // GitHub Pages SPA redirect shim
+      // This script takes the current path and redirects to index.html with the path as a query parameter
+      // The main app will then use this to restore the correct route
+      sessionStorage.setItem(
+        'redirect',
+        location.pathname.slice(0, -1) === '/gsba' 
+          ? '/' 
+          : location.pathname.replace('/gsba', '')
+      );
+      location.replace('/gsba/');
+    </script>
+  </head>
+  <body></body>
+</html>

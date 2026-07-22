@@ -460,17 +460,19 @@ export function analyzeData(allData: StandardizedRow[]): AnalysisPayload {
   const unitsSet = new Set<string>();
   const lecturersSet = new Set<string>();
 
-  let totalStudents = 0;
   let totalScheduled = 0;
   let totalConducted = 0;
   let totalUploaded = 0;
-  let attendanceSum = 0;
-  let attendanceCount = 0;
-  let virtualLinkCount = 0;
   let attendanceCompleteCount = 0;
 
   const seenSignatures = new Set<string>();
   const risks: RiskItem[] = [];
+
+  // Per-unit accumulators: keyed by "semester|unit" so each unit row is counted once.
+  // Students enrolled, virtual link presence, and attendance rate are properties of a
+  // unit offering — they must not be double-counted when the same unit appears on
+  // multiple rows (e.g. split across semesters or duplicate lecturer rows).
+  const unitMap = new Map<string, { students: number; hasLink: boolean; attendance: number; hasAttendance: boolean }>();
 
   allData.forEach((row) => {
     schoolsSet.add(row.school);
@@ -483,7 +485,7 @@ export function analyzeData(allData: StandardizedRow[]): AnalysisPayload {
     totalConducted += row.conducted;
     totalUploaded += row.uploaded;
 
-    // Duplicates analysis
+    // Duplicate detection — same unit+lecturer in the same semester
     const sig = `${row.semester}|${row.school}|${row.department}|${row.unit}|${row.lecturer}`;
     if (seenSignatures.has(sig)) {
       risks.push({
@@ -498,16 +500,29 @@ export function analyzeData(allData: StandardizedRow[]): AnalysisPayload {
       seenSignatures.add(sig);
     }
 
-    totalStudents += row.students;
-
-    if (row.attendance > 0) {
-      attendanceSum += row.attendance;
-      attendanceCount++;
+    // Accumulate per-unit metrics (semester|unit is the unique key for one offering)
+    const unitKey = `${row.semester}|${row.unit}`;
+    if (!unitMap.has(unitKey)) {
+      unitMap.set(unitKey, {
+        students: row.students,
+        hasLink: !!(row.virtualLink && row.virtualLink.startsWith("http")),
+        attendance: row.attendance,
+        hasAttendance: row.attendance > 0,
+      });
+    } else {
+      // If the same unit appears more than once in a semester (e.g. multiple lecturer rows),
+      // keep the highest student count and prefer a row that has a link / attendance value.
+      const existing = unitMap.get(unitKey)!;
+      if (row.students > existing.students) existing.students = row.students;
+      if (!existing.hasLink && row.virtualLink && row.virtualLink.startsWith("http")) existing.hasLink = true;
+      if (!existing.hasAttendance && row.attendance > 0) {
+        existing.attendance = row.attendance;
+        existing.hasAttendance = true;
+      }
     }
 
-    if (row.virtualLink && row.virtualLink.startsWith("http")) {
-      virtualLinkCount++;
-    } else {
+    // Risk: missing virtual link
+    if (!row.virtualLink || !row.virtualLink.startsWith("http")) {
       risks.push({
         type: "Missing Virtual Link",
         severity: "Medium",
@@ -566,11 +581,19 @@ export function analyzeData(allData: StandardizedRow[]): AnalysisPayload {
     }
   });
 
+  // Derive KPI totals from the deduplicated per-unit map
+  const unitEntries = Array.from(unitMap.values());
+  const totalStudents = unitEntries.reduce((sum, u) => sum + u.students, 0);
+  const virtualLinkCount = unitEntries.filter(u => u.hasLink).length;
+  const attendanceEntries = unitEntries.filter(u => u.hasAttendance);
+  const attendanceSum = attendanceEntries.reduce((sum, u) => sum + u.attendance, 0);
+  const attendanceCount = attendanceEntries.length;
+
   const uploadCompliance = totalConducted > 0 ? (totalUploaded / totalConducted) * 100 : 0;
   const outstandingUploads = Math.max(0, totalConducted - totalUploaded);
   const avgAttendance = attendanceCount > 0 ? (attendanceSum / attendanceCount) * 100 : 0;
-  const virtualLinkCompliance = (virtualLinkCount / allData.length) * 100;
-  const attendanceCompletionRate = (attendanceCompleteCount / allData.length) * 100;
+  const virtualLinkCompliance = unitMap.size > 0 ? (virtualLinkCount / unitMap.size) * 100 : 0;
+  const attendanceCompletionRate = allData.length > 0 ? (attendanceCompleteCount / allData.length) * 100 : 0;
 
   const mapRankings = (groupByKey: keyof StandardizedRow): RankingItem[] => {
     const groups: { [key: string]: { units: number; students: number; scheduled: number; conducted: number; uploaded: number; attSum: number; attCount: number; virtualLink: number; attendanceComp: number } } = {};
